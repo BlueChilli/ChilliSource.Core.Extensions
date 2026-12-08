@@ -5,17 +5,16 @@ using System.Text.RegularExpressions;
 // ADDINS
 //////////////////////////////////////////////////////////////////////
 
-#addin "Cake.FileHelpers"
-#addin nuget:?package=Cake.Incubator&version=2.0.0
+#addin nuget:?package=Cake.FileHelpers&version=4.0.1
+#addin nuget:?package=Cake.Incubator&version=6.0.0
 //#addin "Cake.Watch"
 #addin nuget:?package=Newtonsoft.Json
 //////////////////////////////////////////////////////////////////////
 // TOOLS
 //////////////////////////////////////////////////////////////////////
 
-#tool "GitReleaseManager"
-#tool "GitVersion.CommandLine"
-#tool "GitLink"
+#tool "nuget:?package=GitReleaseManager&version=0.20.0"
+#tool "nuget:?package=GitVersion.CommandLine&version=5.8.1"
 using Cake.Common.Build.TeamCity;
 using Cake.Core.IO;
 using System.IO;
@@ -52,6 +51,22 @@ Func<string, int> GetEnvironmentInteger = name => {
 
 };
 
+// Azure Pipelines does not expand a variable that was never defined: the literal "$(NAME)" is
+// handed to the process instead. Without this, an unconfigured secret reads as non-empty and the
+// build fails later with an opaque authentication error rather than naming the missing variable.
+Func<string, string> GetSecret = name => {
+
+	var value = EnvironmentVariable(name);
+
+	if (String.IsNullOrWhiteSpace(value) || (value.StartsWith("$(") && value.EndsWith(")")))
+	{
+		return null;
+	}
+
+	return value;
+
+};
+
 // Load json Configuartion
 var configFilePath = "./config.json";
 JObject config;
@@ -81,14 +96,49 @@ var isTeamCity = BuildSystem.TeamCity.IsRunningOnTeamCity;
 var isRunningOnUnix = IsRunningOnUnix();
 var isRunningOnWindows = IsRunningOnWindows();
 var teamCity = BuildSystem.TeamCity;
+var isAzurePipelines = BuildSystem.AzurePipelines.IsRunningOnAzurePipelines;
+var isCI = isTeamCity || isAzurePipelines;
+
+// Branch ref. TeamCity publishes Git_Branch, Azure Pipelines publishes BUILD_SOURCEBRANCH.
+// Both give a full ref: refs/heads/master, refs/tags/2.0.0, refs/pull/12/merge.
 var branch = EnvironmentVariable("Git_Branch");
-var isPullRequest = !String.IsNullOrEmpty(branch) && branch.ToLower().Contains("refs/pull"); //teamCity.Environment.PullRequest.IsPullRequest;
-var projectName =  EnvironmentVariable("TEAMCITY_PROJECT_NAME"); //  teamCity.Environment.Project.Name;
-var isRepository = StringComparer.OrdinalIgnoreCase.Equals(productName, projectName);
+if (String.IsNullOrEmpty(branch))
+{
+	branch = EnvironmentVariable("BUILD_SOURCEBRANCH");
+}
+
+var isPullRequest = !String.IsNullOrEmpty(branch) && branch.ToLower().Contains("refs/pull");
 var isTagged = !String.IsNullOrEmpty(branch) && branch.ToLower().Contains("refs/tags");
+
+// Short branch name, e.g. "master". Empty on tag builds, which carry no branch ref.
+var branchName = String.IsNullOrEmpty(branch) || !branch.ToLower().StartsWith("refs/heads/")
+	? String.Empty
+	: branch.Substring("refs/heads/".Length);
+
+// Repository identity, so forks and unrelated builds never publish packages or releases.
+// TeamCity publishes TEAMCITY_PROJECT_NAME; Azure Pipelines publishes BUILD_REPOSITORY_NAME
+// as "<owner>/<repo>". Both are matched against projectName in config.json.
+var projectName = EnvironmentVariable("TEAMCITY_PROJECT_NAME");
+if (String.IsNullOrEmpty(projectName))
+{
+	var repositoryName = EnvironmentVariable("BUILD_REPOSITORY_NAME");
+	projectName = String.IsNullOrEmpty(repositoryName)
+		? null
+		: repositoryName.Split('/').Last();
+}
+
+var isRepository = StringComparer.OrdinalIgnoreCase.Equals(project, projectName);
 var buildConfName = EnvironmentVariable("TEAMCITY_BUILDCONF_NAME"); //teamCity.Environment.Build.BuildConfName
 var buildNumber = GetEnvironmentInteger("BUILD_NUMBER");
-var isReleaseBranch = StringComparer.OrdinalIgnoreCase.Equals("master", buildConfName)|| StringComparer.OrdinalIgnoreCase.Equals("release", buildConfName);
+
+// Release build. TeamCity named its build configuration after the branch; Azure Pipelines has no
+// equivalent, so fall back to the branch ref. Tag builds count as release builds by definition:
+// PublishRelease requires isReleaseBranch && isTagged.
+var isReleaseBranch = StringComparer.OrdinalIgnoreCase.Equals("master", buildConfName)
+	|| StringComparer.OrdinalIgnoreCase.Equals("release", buildConfName)
+	|| StringComparer.OrdinalIgnoreCase.Equals("master", branchName)
+	|| branchName.StartsWith("release", StringComparison.OrdinalIgnoreCase)
+	|| isTagged;
 
 var shouldAddLicenseHeader = false;
 if(!string.IsNullOrEmpty(EnvironmentVariable("ShouldAddLicenseHeader"))) {
@@ -134,6 +184,9 @@ var tags = config.Value<JArray>("tags").Values<string>().ToList();
 
 // Artifacts
 var artifactDirectory = "./artifacts/";
+// GitReleaseManager runs with ./build as its working directory, so it has to be pointed at
+// the repository root or it never finds GitReleaseManager.yaml ("[WRN] Yaml not found").
+var repositoryRoot = MakeAbsolute(Directory("../")).FullPath;
 var packageWhitelist = config.Value<JArray>("packageWhiteList").Values<string>();
 
 var buildSolution = config.Value<string>("solutionFile");
@@ -213,6 +266,8 @@ Action<string> build = (solution) =>
 			    .WithProperty("PackageReleaseNotes",  "\"" +  string.Format("{0}/releases", githubUrl) + "\"")
 			  	.SetVerbosity(Verbosity.Minimal)
 				.SetNodeReuse(false);
+				
+				settings.ToolVersion = MSBuildToolVersion.VS2022;
 
 				var msBuildLogger = GetMSBuildLoggerArguments();
 			
@@ -234,24 +289,36 @@ Setup((context) =>
 {
     Information("Building version {0} of {1}. (isTagged: {2})", informationalVersion, project, isTagged);
 
-		if (isTeamCity)
+		// Log every flag that gates PublishPackages / CreateRelease / PublishRelease, so a skipped
+		// release task can be diagnosed from the build log alone.
+		Information(
+			@"Environment:
+				 CI:              {0}
+				 IsLocal:         {1}
+				 Branch:          {2}
+				 BranchName:      {3}
+				 PullRequest:     {4}
+				 Tagged:          {5}
+				 ReleaseBranch:   {6}
+				 Repository:      {7} (detected '{8}', expected '{9}')
+				 BuildConfName:   {10}",
+				 isTeamCity ? "TeamCity" : isAzurePipelines ? "Azure Pipelines" : "none",
+				 local,
+				 branch,
+				 branchName,
+				 isPullRequest,
+				 isTagged,
+				 isReleaseBranch,
+				 isRepository,
+				 projectName,
+				 project,
+				 buildConfName
+			);
+
+		if (isCI && !isRepository)
 		{
-			Information(
-					@"Environment:
-					 PullRequest: {0}
-					 Build Configuration Name: {1}
-					 TeamCity Project Name: {2}
-					 Branch: {3}",
-					 isPullRequest,
-					 buildConfName,
-					 projectName,
-					 branch
-					);
-        }
-        else
-        {
-             Information("Not running on TeamCity");
-        }		
+			Warning("Repository not recognised - packages and releases will NOT be published.");
+		}
 
 		DeleteFiles("../src/**/*.tmp");
 		DeleteFiles("../src/**/*.tmp.*");
@@ -328,41 +395,21 @@ Task("PublishPackages")
 {
 	using(BuildBlock("Package"))
 	{
-		string apiKey;
-		string source;
-
-		if (isReleaseBranch && !isTagged)
+		// Every branch publishes to the same NuGet feed. GitVersion already separates the builds
+		// by version - develop produces 2.0.0-alpha.N, master and tags produce 2.0.0 - so the
+		// second feed earned nothing. MyGet is no longer used, and its credentials were never
+		// configured on the pipeline, so routing master to it failed every master build.
+		var apiKey = GetSecret("NUGET_APIKEY");
+		if (string.IsNullOrEmpty(apiKey))
 		{
-			// Resolve the API key.
-			apiKey = EnvironmentVariable("MYGET_APIKEY");
-			if (string.IsNullOrEmpty(apiKey))
-			{
-				throw new Exception("The MYGET_APIKEY environment variable is not defined.");
-			}
-
-			source = EnvironmentVariable("MYGET_SOURCE");
-			if (string.IsNullOrEmpty(source))
-			{
-				throw new Exception("The MYGET_SOURCE environment variable is not defined.");
-			}
-		}
-		else 
-		{
-			// Resolve the API key.
-			apiKey = EnvironmentVariable("NUGET_APIKEY");
-			if (string.IsNullOrEmpty(apiKey))
-			{
-				throw new Exception("The NUGET_APIKEY environment variable is not defined.");
-			}
-
-			source = EnvironmentVariable("NUGET_SOURCE");
-			if (string.IsNullOrEmpty(source))
-			{
-				throw new Exception("The NUGET_SOURCE environment variable is not defined.");
-			}
+			throw new Exception("The NUGET_APIKEY environment variable is not defined.");
 		}
 
-
+		var source = GetSecret("NUGET_SOURCE");
+		if (string.IsNullOrEmpty(source))
+		{
+			throw new Exception("The NUGET_SOURCE environment variable is not defined.");
+		}
 
 		// only push whitelisted packages.
 		foreach(var package in packageWhitelist)
@@ -371,9 +418,12 @@ Task("PublishPackages")
 			var packagePath = artifactDirectory + File(string.Concat(package, ".", nugetVersion, ".nupkg"));
 
 			// Push the package.
+			// SkipDuplicate keeps a re-run harmless: when a later task fails and the build is
+			// restarted, a version already on the feed is skipped instead of failing with a 409.
 			NuGetPush(packagePath, new NuGetPushSettings {
 				Source = source,
-				ApiKey = apiKey
+				ApiKey = apiKey,
+				SkipDuplicate = true
 			});
 		}
 
@@ -398,23 +448,24 @@ Task("CreateRelease")
 {
 	using(BuildBlock("CreateRelease"))
 	{
-		var username = EnvironmentVariable("GITHUB_USERNAME");
+		var username = GetSecret("GITHUB_USERNAME");
 		if (string.IsNullOrEmpty(username))
 		{
 			throw new Exception("The GITHUB_USERNAME environment variable is not defined.");
 		}
 
-		var token = EnvironmentVariable("GITHUB_TOKEN");
+		var token = GetSecret("GITHUB_TOKEN");
 		if (string.IsNullOrEmpty(token))
 		{
 			throw new Exception("The GITHUB_TOKEN environment variable is not defined.");
 		}
 
-		GitReleaseManagerCreate(username, token, githubOwner, githubRepository, new GitReleaseManagerCreateSettings {
+		GitReleaseManagerCreate(token, githubOwner, githubRepository, new GitReleaseManagerCreateSettings {
 			Milestone         = majorMinorPatch,
 			Name              = majorMinorPatch,
 			Prerelease        = true,
-			TargetCommitish   = "master"
+			TargetCommitish   = "master",
+			TargetDirectory   = repositoryRoot
 		});
 	};
 
@@ -436,13 +487,13 @@ Task("PublishRelease")
 {
 	using(BuildBlock("PublishRelease"))
 	{
-		var username = EnvironmentVariable("GITHUB_USERNAME");
+		var username = GetSecret("GITHUB_USERNAME");
 		if (string.IsNullOrEmpty(username))
 		{
 			throw new Exception("The GITHUB_USERNAME environment variable is not defined.");
 		}
 
-		var token = EnvironmentVariable("GITHUB_TOKEN");
+		var token = GetSecret("GITHUB_TOKEN");
 		if (string.IsNullOrEmpty(token))
 		{
 			throw new Exception("The GITHUB_TOKEN environment variable is not defined.");
@@ -454,10 +505,10 @@ Task("PublishRelease")
 			// only push the package which was created during this build run.
 			var packagePath = artifactDirectory + File(string.Concat(package, ".", nugetVersion, ".nupkg"));
 
-			GitReleaseManagerAddAssets(username, token, githubOwner, githubRepository, majorMinorPatch, packagePath);
+			GitReleaseManagerAddAssets(token, githubOwner, githubRepository, majorMinorPatch, packagePath, new GitReleaseManagerAddAssetsSettings { TargetDirectory = repositoryRoot });
 		}
 
-		GitReleaseManagerClose(username, token, githubOwner, githubRepository, majorMinorPatch);
+		GitReleaseManagerClose(token, githubOwner, githubRepository, majorMinorPatch, new GitReleaseManagerCloseMilestoneSettings { TargetDirectory = repositoryRoot });
 	}; 
 })
 .OnError(exception => {

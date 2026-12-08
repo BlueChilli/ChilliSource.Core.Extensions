@@ -37,17 +37,6 @@ namespace Tests
         }
 
         [Fact]
-        public void DistinctBy_ShouldReturnUniqueItems()
-        {
-            var list = new List<KeyValuePair<int, int>> { new KeyValuePair<int, int>(1, 1), new KeyValuePair<int, int>(1, 2), new KeyValuePair<int, int>(2, 3) };
-            var result = list.DistinctBy(x => x.Key).ToList();
-
-            Assert.True(result.Count == 2);
-            Assert.Contains<KeyValuePair<int, int>>(list, x => x.Key == 1 && x.Value == 1);
-            Assert.Contains<KeyValuePair<int, int>>(list, x => x.Key == 2 && x.Value == 3);
-        }
-
-        [Fact]
         public void FirstOrNew_ShouldReturnNewWhenNotFound()
         {
             List<KeyValuePair<int, int>> emptyList = new List<KeyValuePair<int, int>>();
@@ -86,6 +75,10 @@ namespace Tests
 
             var collection2 = new List<string> { "Bob", "Jane", "Harry", "Smith" };
             Assert.Equal("Bob - Jane - Harry - Smith", collection2.ToDelimitedString(" - "));
+            Assert.Equal("'Bob','Jane','Harry','Smith'", collection2.ToDelimitedString('\'', ","));
+
+            var collection3 = new DateTime[] { new DateTime(2001, 1, 1), new DateTime(2011, 1, 1), new DateTime(2021, 1, 1) };
+            Assert.Equal("2001-01-01 - 2011-01-01 - 2021-01-01", collection3.ToDelimitedString(" - ", "yyyy-MM-dd"));
 
             var collection4 = new decimal[] { 10.5M };
             Assert.Equal("10.5", collection4.ToDelimitedString(" - "));
@@ -93,8 +86,18 @@ namespace Tests
             var collection5 = new object[] { };
             Assert.Equal("", collection5.ToDelimitedString(" - "));
 
-            var collection3 = new DateTime[] { new DateTime(2001, 1, 1), new DateTime(2011, 1, 1), new DateTime(2021, 1, 1) };
-            Assert.Equal("2001-01-01 - 2011-01-01 - 2021-01-01", collection3.ToDelimitedString(" - ", "yyyy-MM-dd"));
+            var collection6 = new int?[] { 1, 2, 3, null, 5, null, 7, 8, 9 };
+            Assert.Equal("'1','2','3','5','7','8','9'", collection6.ToDelimitedString('\'', ","));
+        }
+
+        [Fact]
+        public void IsIn_Works()
+        {
+            Assert.True(1.IsIn(1, 2, 3));
+
+            Assert.True(2.IsIn(1, 2, 3));
+
+            Assert.False(5.IsIn(1, 2, 3));
         }
 
     }

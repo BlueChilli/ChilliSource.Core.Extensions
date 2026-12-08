@@ -80,6 +80,19 @@ namespace ChilliSource.Core.Extensions
         #endregion
 
         #region Sanitise / Remove / Replace
+
+        /// <summary>
+        /// Truncate a string to a maximum length. If you want to including a truncating string use Truncate function from Humanzier.
+        /// </summary>
+        /// <param name="s">The specified string value.</param>
+        /// <param name="maxLength">Maxlength of string to be returned</param>
+        /// <returns>A string truncated to maxlength if applicable</returns>
+        public static string TruncateHard(this string s, int maxLength)
+        {
+            if (s == null) return null;
+            return s.Substring(0, Math.Min(s.Length, maxLength));
+        }
+
         /// <summary>
         /// Converts a string value to valid file path name.
         /// </summary>
@@ -176,9 +189,13 @@ namespace ChilliSource.Core.Extensions
         /// <returns>A string value with numeric characters only.</returns>
         public static string ToNumeric(this string value)
         {
-            var invalidCharacters = new Regex("[^0-9]");
-            var numbers = invalidCharacters.Replace(value, "");
-            return numbers;
+            if (String.IsNullOrEmpty(value)) return value;
+
+            var sb = new StringBuilder();
+            foreach (char c in value.ToCharArray())
+                if (char.IsDigit(c)) sb.Append(c);
+
+            return sb.ToString();
         }
 
         /// <summary>
@@ -242,6 +259,17 @@ namespace ChilliSource.Core.Extensions
         public static string ReplaceAny(this string value, string characters, string replacement = "")
         {
             return Regex.Replace(value, $"[{characters}]", replacement);
+        }
+
+        /// <summary>
+        /// Returns null if string is whitespace. Otherwise return input trimmed
+        /// </summary>
+        /// <param name="value">The specified string value.</param>
+        public static string NullIfBlank(this string value)
+        {
+            if (value == null) return value;
+            if (String.IsNullOrWhiteSpace(value)) return null;
+            return value.Trim();
         }
 
         #endregion
@@ -333,7 +361,7 @@ namespace ChilliSource.Core.Extensions
         /// </summary>
         /// <param name="format">The format string.</param>
         /// <param name="value">The string replacement value.</param>
-        /// <returnsThe formatted string when <paramref name="object"/> is not null or empty, otherwise empty string.</returns>
+        /// <returns>The formatted string when <paramref name="value"/> is not null or empty, otherwise empty string.</returns>
         public static string FormatIfNotNull(this string format, string value)
         {
             if (!String.IsNullOrEmpty(value))
@@ -377,10 +405,10 @@ namespace ChilliSource.Core.Extensions
         /// Replaces {Placeholder} text in <paramref name="value"/> with values from <paramref name="dictionary"/> by matching the placeholder text to keys in the dictionary.
         /// </summary>
         /// <param name="value">The specified string value.</param>
-        /// <param name="dictionary">A System.Collections.Generic.Dictionary with replacement values.</param>
+        /// <param name="dictionary">A System.Collections.Generic.IDictionary with replacement values.</param>
         /// <param name="removeUnused">Determines whether to remove unmatched {Placeholder} tags from the specified string.</param>
         /// <returns>The string with replaced values.</returns>
-        public static string TransformWith(this string value, Dictionary<string, object> dictionary, bool removeUnused = false)
+        public static string TransformWith(this string value, IDictionary<string, object> dictionary, bool removeUnused = false)
         {
             foreach (var key in dictionary.Keys)
             {
@@ -512,7 +540,7 @@ namespace ChilliSource.Core.Extensions
         /// </summary>
         /// <param name="value">The specified string value.</param>
         /// <param name="nullDefaults">The list of null default values.</param>
-        /// <returns>Either the <paramref name="value"/> or the first non-null default value from <paramref name="nullDefaults"</returns>
+        /// <returns>Either the <paramref name="value"/> or the first non-null default value from <paramref name="nullDefaults"/></returns>
         public static string DefaultTo(this string value, params string[] nullDefaults)
         {
             if (!String.IsNullOrEmpty(value))
@@ -564,12 +592,12 @@ namespace ChilliSource.Core.Extensions
         }
 
         /// <summary>
-        /// Splits the specified <paramref name="value"/> using the specified <paramref name="delimiter"/> and returns a System.Collections.Generic.IEnumerable&lt;T&gt by changing the type of each element from string to <typeparamref name="T"/>.
+        /// Splits the specified <paramref name="value"/> using the specified <paramref name="delimiter"/> and returns a System.Collections.Generic.IEnumerable&lt;T&gt; by changing the type of each element from string to <typeparamref name="T"/>.
         /// </summary>
         /// <typeparam name="T">The type of the elements of the generic enumerable list.</typeparam>
         /// <param name="value">The string value to convert.</param>
         /// <param name="delimiter">The delimiter that separates the individual items in the original string.</param>
-        /// <returns>A System.Collections.Generic.IEnumerable&lt;T&gt.</returns>
+        /// <returns>A System.Collections.Generic.IEnumerable&lt;T&gt;.</returns>
         public static IEnumerable<T> ToEnumerable<T>(this string value, string delimiter = ",") where T : IConvertible
         {
             if (String.IsNullOrWhiteSpace(value))
@@ -641,6 +669,20 @@ namespace ChilliSource.Core.Extensions
             return (Nullable<T>)ToNullableValueType(typeof(T), s);
         }
 
+        /// <summary>
+        /// Convert (if needed) unvalidated urls to form that will pass System.ComponentModel.DataAnnotationsUrlAttribute
+        /// </summary>
+        /// <param name="url">>The specified url value (can be null)</param>
+        /// <returns>url</returns>
+        public static string ToUrl(this string url)
+        {
+            if (String.IsNullOrEmpty(url)) return url;
+            if (url.StartsWith("//")) return $"https:{url}";
+            var validProtocols = new List<string> { "http://", "https://", "file://", "ftp://" };
+            if (validProtocols.Any(x => url.StartsWith(x))) return url;
+            return $"https://{url}";
+        }
+
         #endregion
 
         #region Helpers
@@ -660,6 +702,44 @@ namespace ChilliSource.Core.Extensions
             }
 
             return value.IndexOf(searchValue, comparison) >= 0;
+        }
+
+        /// <summary>
+        /// Determine if a string is comprised from the set of numeric characters or not
+        /// </summary>
+        /// <param name="s">The specified string value.</param>
+        /// <returns>True if <paramref name="s"/> is comprised from the set of numeric characters; false otherwise.</returns>
+        public static bool IsNumeric(this string s)
+        {
+            return long.TryParse(s, out _);
+        }
+
+        /// <summary>
+        /// Determine if a string is comprised from the set of alphanumeric characters or not
+        /// </summary>
+        /// <param name="s">The specified string value.</param>
+        /// <returns>True if <paramref name="s"/> is comprised from the set of alphanumeric characters; false otherwise.</returns>
+        public static bool IsAlphaNumeric(this string s)
+        {
+            if (String.IsNullOrEmpty(s)) return false;
+
+            string pattern = @"^[a-zA-Z0-9]*$";
+            Regex regex = new Regex(pattern, RegexOptions.IgnoreCase);
+
+            return regex.IsMatch(s);
+        }
+
+        /// <summary>
+        /// Checks two strings are the same ignoring case
+        /// </summary>
+        /// <param name="s">String A</param>
+        /// <param name="other">String B</param>
+        /// <returns>True if boths string are the same ignoring case</returns>
+        public static bool Same(this string s, string other)
+        {
+            if (s == null && other == null) return true;
+            if (s == null || other == null) return false;
+            return s.Equals(other, StringComparison.OrdinalIgnoreCase);
         }
 
         #endregion   

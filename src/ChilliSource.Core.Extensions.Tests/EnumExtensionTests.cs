@@ -8,11 +8,11 @@ See the LICENSE file in the project root for more information.
 
 #endregion
 
-using System;
 using ChilliSource.Core.Extensions;
+using System;
+using System.Collections.Generic;
 using System.Linq;
 using Xunit;
-using System.Collections.Generic;
 
 namespace Tests
 {
@@ -32,6 +32,15 @@ namespace Tests
             Test3
         }
 
+        public enum TestEnumOrder
+        {
+            Test3,
+            [Order(2)]
+            Test2,
+            [Order(1)]
+            Test1
+        }
+
         [Fact]
         public void ToValueString_ReturnsEnumValueAsString()
         {
@@ -45,16 +54,25 @@ namespace Tests
         [Fact]
         public void GetValues_ShouldReturnListOfValuesForEnumType()
         {
-            var result = EnumExtensions.GetValues<TestEnum>();
+            var result = EnumHelper.GetValues<TestEnum>();
             Assert.NotNull(result);
             Assert.True(result.Count() == 2);
             Assert.Equal(TestEnum.Test1, result.First());
         }
 
+        public void GetValues_ShouldReturnListOfValuesForEnumTypeWithObsolete()
+        {
+            var result = EnumHelper.GetValues<TestEnum>(excludeObsolete: false);
+            Assert.NotNull(result);
+            Assert.True(result.Count() == 3);
+#pragma warning disable CS0612 // Type or member is obsolete
+            Assert.Contains(TestEnum.Test3, result);
+        }
+
         [Fact]
         public void ToList_ShouldReturnListOfValuesForEnumType()
         {
-            var result = TestEnum.Test1.ToList<TestEnum>();
+            var result = EnumHelper.ToList<TestEnum>();
             Assert.NotNull(result);
             Assert.True(result.Count() == 2);
             Assert.Equal(TestEnum.Test2, result.Last());
@@ -63,13 +81,13 @@ namespace Tests
         [Fact]
         public void Parse_ReturnsEnumIfFound()
         {
-            var result = EnumExtensions.Parse<TestEnum>("Test1");
+            var result = EnumHelper.Parse<TestEnum>("Test1");
             Assert.Equal(TestEnum.Test1, result);
 
-            var result2 = EnumExtensions.Parse<TestEnum>("Rabbit");
+            var result2 = EnumHelper.Parse<TestEnum>("Rabbit");
             Assert.NotEqual(TestEnum.Test1, result2);
 
-            var result3 = EnumExtensions.Parse<TestEnum>("1");
+            var result3 = EnumHelper.Parse<TestEnum>("1");
             Assert.Equal(TestEnum.Test1, result3);
         }
 
@@ -97,6 +115,9 @@ namespace Tests
 
             result = result.Next();
             Assert.Equal(TestEnum.Test1, result);
+
+            Assert.Equal(TestEnumOrder.Test2, TestEnumOrder.Test1.Next());
+            Assert.Equal(TestEnumOrder.Test3, TestEnumOrder.Test1.Next().Next());
         }
 
         [Fact]
@@ -108,9 +129,52 @@ namespace Tests
 
             result = result.Previous();
             Assert.Equal(TestEnum.Test2, result);
+
+            Assert.Equal(TestEnumOrder.Test3, TestEnumOrder.Test1.Previous());
+        }
+
+        [Fact]
+        public void IsIn_Works()
+        {
+            var enums = new List<TestEnum> { TestEnum.Test1, TestEnum.Test2 };
+
+            Assert.True(TestEnum.Test1.IsIn(enums));
+
+            Assert.True(TestEnum.Test2.IsIn(enums));
+
+            Assert.False(TestEnum.Test3.IsIn(enums));
+
+            Assert.True(TestEnum.Test1.IsIn(TestEnum.Test1, TestEnum.Test3));
+
+            Assert.True(TestEnum.Test3.IsIn(TestEnum.Test1, TestEnum.Test3));
+
+            Assert.False(TestEnum.Test2.IsIn(TestEnum.Test1, TestEnum.Test3));
+
+            TestEnum? testEnum = null;
+            TestEnum? testEnum2 = TestEnum.Test2;
+            Assert.False(testEnum.IsIn(TestEnum.Test1, TestEnum.Test2));
+            Assert.True(testEnum2.IsIn(TestEnum.Test1, TestEnum.Test2));
         }
 
         #region Attributes
+        [Fact]
+        public void GetDescription_ShouldReturnDescriptionAttributeValue_IfExists()
+        {
+            var result = TestEnum.Test1.GetDescription();
+            Assert.NotNull(result);
+            Assert.Equal("Test1 Description", result);
+
+            var result2 = TestEnum.Test2.GetDescription();
+            Assert.NotNull(result2);
+            Assert.Equal("Test2 Description", result2);
+
+            var result3 = TestEnum.Test3.GetDescription();
+            Assert.Equal("Test 3", result3);
+
+            var result4 = ((TestEnum)0).GetDescription();
+            Assert.Equal("", result4);
+        }
+
         [Fact]
         public void GetAttribute_ShouldReturnAttribute_IfTypeExists()
         {

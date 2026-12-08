@@ -8,20 +8,37 @@ See the LICENSE file in the project root for more information.
 
 #endregion
 
-using System;
-using Xunit;
 using ChilliSource.Core.Extensions;
-using System.IO;
+using System;
 using System.Collections.Generic;
-using System.Text;
+using System.IO;
 using System.Linq;
+using System.Text;
+using Xunit;
 
 namespace Tests
 {
-	public class StringExtensionTests
+    public class StringExtensionTests
     { 
 
         #region Sanitise / Remove / Replace
+
+        [Fact]
+        public void TruncateHard_Works()
+        {
+            var result = "1234567890".TruncateHard(5);
+            Assert.Equal("12345", result);
+
+            result = "1234567890".TruncateHard(10);
+            Assert.Equal("1234567890", result);
+
+            result = "1234567890".TruncateHard(20);
+            Assert.Equal("1234567890", result);
+
+            result = "1234567890".TruncateHard(0);
+            Assert.Equal("", result);
+        }
+
         [Fact]
         public void ToFilename_ShouldReturnValidFilename()
         {
@@ -80,6 +97,13 @@ namespace Tests
 
             var result2 = "DARK & stormy 1*2(3".ToNumeric();
             Assert.Equal("123", result2);
+
+            var result3 = "".ToNumeric();
+            Assert.Equal("", result3);
+
+            string test = null;
+            var result4 = test.ToNumeric();
+            Assert.Null(result4);
         }
 
         [Fact]
@@ -128,6 +152,19 @@ namespace Tests
 
             var result2 = "test1 test2 test3".ReplaceAny("XYZ", "ABC");
             Assert.Equal("test1 test2 test3", result2);
+        }
+
+        [Fact]
+        public void NullIfBlank_ReturnsNull_WhenGivenStringIsBlank()
+        {
+            Assert.Null("".NullIfBlank());
+            Assert.Null("    ".NullIfBlank());
+
+            string sNull = null;
+            Assert.Null(sNull.NullIfBlank());
+
+            Assert.Equal("test1 test2 test3", "test1 test2 test3".NullIfBlank());
+            Assert.Equal("test1 test2 test3", " test1 test2 test3 ".NullIfBlank());
         }
 
         #endregion
@@ -264,14 +301,14 @@ namespace Tests
 
             Assert.Equal(1, result.Id);
             Assert.Equal("Bob", result.Name);
-            Assert.Equal(false, result.IsActive);
+            Assert.False(result.IsActive);
             Assert.Equal(StringExtensionTests.TestEnum.Test2, result.Status);
             Assert.Equal(new DateTime(2001, 10, 1), result.DateCreated);
 
             var test2 = "{\"Id\":1,\"Name\":\"Bob\",\"IsActive\":false,\"Status\":2,\"DateCreated\":\"2001-10-01\"}";
             result = test2.FromJson<JsonTest>();
             Assert.Equal("Bob", result.Name);
-            Assert.Equal(false, result.IsActive);
+            Assert.False(result.IsActive);
             Assert.Equal(StringExtensionTests.TestEnum.Test2, result.Status);
             Assert.Equal(new DateTime(2001, 10, 1), result.DateCreated);
 
@@ -359,6 +396,31 @@ namespace Tests
             Assert.Contains(0.0M, result2);
             Assert.Equal(4, result2.Count());
         }
+
+        [Fact]
+        public void ToUrl_ShouldReturnValidatedUrl()
+        {
+            string nullString = null;
+            Assert.Null(nullString.ToUrl());
+
+            Assert.Equal(String.Empty, String.Empty.ToUrl());
+
+            var https = "https://www.example.com";
+            var http = "https://www.example.com";
+            var ftp = "ftp://www.example.com";
+            var file = "file://www.example.com";
+            var relativeprotocoltest = "//www.example.com".ToUrl();
+            Assert.Equal(https, relativeprotocoltest);
+
+            var noprotocoltest = "www.example.com".ToUrl();
+            Assert.Equal(https, noprotocoltest);
+
+            Assert.Equal(http, http.ToUrl());
+            Assert.Equal(https, https.ToUrl());
+            Assert.Equal(ftp, ftp.ToUrl());
+            Assert.Equal(file, file.ToUrl());
+
+        }
         #endregion
 
         #region Helpers
@@ -373,6 +435,42 @@ namespace Tests
             Assert.True(value.Contains("jim", StringComparison.OrdinalIgnoreCase));
         }
 
+        [Fact]
+        public void IsNumeric_ReturnsTrueWhenNumeric()
+        {
+            Assert.True("1234567890".IsNumeric());
+            Assert.False("Qwerty".IsNumeric());
+            Assert.False("123ABC".IsNumeric());
+            Assert.False("999.99".IsNumeric());
+            Assert.False("$100".IsNumeric());
+        }
+
+        [Fact]
+        public void IsAlphaNumeric_ReturnsTrueWhenAlphaNumeric()
+        {
+            Assert.True("1234567890".IsAlphaNumeric());
+            Assert.True("123Abc".IsAlphaNumeric());
+            Assert.True("Qwerty".IsAlphaNumeric());
+            Assert.False("999.99".IsAlphaNumeric());
+            Assert.False("$100".IsAlphaNumeric());
+            Assert.False("café".IsAlphaNumeric());
+        }
+
+        [Fact]
+        public void Same_ReturnsTrueWhenSame()
+        {
+            Assert.True("1234567890".Same("1234567890"));
+            Assert.True("123Abc".Same("123ABC"));
+            Assert.True("Qwerty".Same("QwertY"));
+            Assert.False("999.99".Same("999.98"));
+            Assert.False("café".Same("cafe"));
+
+            string null1 = null;
+            string null2 = null;
+            Assert.True(null1.Same(null2));
+            Assert.False(null1.Same("null"));
+            Assert.False("null".Same(null2));
+        }
         #endregion
     }
 }

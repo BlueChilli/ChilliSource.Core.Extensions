@@ -49,7 +49,7 @@ namespace ChilliSource.Core.Extensions
         /// <param name="source">The System.Collections.Generic.List&lt;T&gt;.</param>
         /// <param name="item">The item to add or update.</param>
         /// <param name="keySelector">A function to select the key.</param>
-        public static void AddOrUpdate<T, TKey>(this List<T> source, T item, Func<T, TKey> keySelector)
+        public static void AddOrUpdate<T, TKey>(this IList<T> source, T item, Func<T, TKey> keySelector)
         {
             if (item == null)
             {
@@ -71,23 +71,16 @@ namespace ChilliSource.Core.Extensions
         }
 
         /// <summary>
-        /// Reduces collection to distinct members based on a key, which is selected using the <paramref name="keySelector"/> function.
+        /// Returns the index of the element that satisfies a condition from the specified System.Collections.Generic.IEnumerable&lt;T&gt;.
         /// </summary>
-        /// <typeparam name="TSource">The type of the elements of the generic enumerable list.</typeparam>
-        /// <typeparam name="TKey">The type of the key property.</typeparam>
-        /// <param name="source">The System.Collections.Generic.IEnumerable&lt;T&gt;.</param>
-        /// <param name="keySelector">A function to determine uniqueness for the distinct operation.</param>
-        /// <returns></returns>
-        public static IEnumerable<TSource> DistinctBy<TSource, TKey>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector)
+        /// <typeparam name="T">The type of the elements of the generic enumerable list.</typeparam>
+        /// <param name="list">The generic enumerable list.</param>
+        /// <param name="condition">Delegate method that defines a set of criteria and determines whether the specified object meets those criteria.</param>
+        /// <returns>The index of the element that satisfies a condition from the specified System.Collections.Generic.IEnumerable&lt;T&gt;, otherwise -1.</returns>
+        public static int IndexOf<T>(this IEnumerable<T> list, Predicate<T> condition)
         {
-            HashSet<TKey> seenKeys = new HashSet<TKey>();
-            foreach (TSource element in source)
-            {
-                if (seenKeys.Add(keySelector(element)))
-                {
-                    yield return element;
-                }
-            }
+            int index = -1;
+            return list.Any(item => { index++; return condition(item); }) ? index : -1;
         }
 
         /// <summary>
@@ -99,6 +92,19 @@ namespace ChilliSource.Core.Extensions
         /// <returns>A delimited string</returns>
         public static string ToDelimitedString<T>(this IEnumerable<T> collection, string delimiter = ",", string formatSpecifier = "")
         {
+            return collection.ToDelimitedString(null, delimiter, formatSpecifier);
+        }
+
+        /// <summary>
+        /// Converts a list of T to a quoted delimited string, by having each T.ToString() executed for each T and surrounded by a quote
+        /// </summary>
+        /// <typeparam name="T">The type of the elements of the generic enumerable list.</typeparam>
+        /// <param name="collection">The generic enumerable list.</param>
+        /// <param name="quote">Quote character to be used to surround T eg 'T'</param>
+        /// <param name="delimiter">The delimiter.</param>
+        /// <returns>A delimited string</returns>
+        public static string ToDelimitedString<T>(this IEnumerable<T> collection, char? quote, string delimiter = ",", string formatSpecifier = "")
+        {
             if (collection == null)
             {
                 return String.Empty;
@@ -107,17 +113,28 @@ namespace ChilliSource.Core.Extensions
             Func<T, string> formatter;
             if (String.IsNullOrEmpty(formatSpecifier))
             {
-                formatter = (T e) => e.ToString();
+                formatter = (T e) => quote.HasValue ? $"{quote}{e}{quote}" : e.ToString();
             }
             else
             {
-                formatter = (T e) => String.Format($"{{0:{formatSpecifier}}}", e);
+                formatter = (T e) => quote.HasValue ? String.Format($"{quote}{{0:{formatSpecifier}}}{quote}", e) : String.Format($"{{0:{formatSpecifier}}}", e);
             }
 
-            return String.Join(delimiter, collection.Select(formatter));
+            return String.Join(delimiter, collection.Where(x => x != null).Select(formatter));
         }
 
-        #region FirstOr New/DefaultTo
+        /// <summary>
+        /// Checks whether the specified value is in the parameter list.
+        /// </summary>
+        /// <param name="value">The specified value.</param>
+        /// <param name="list">The parameter list</param>
+        /// <returns>True when the specified value is in the parameter list, otherwise false.</returns>
+        public static bool IsIn<T>(this T value, params T[] list) where T : IEquatable<T>
+        {
+            return list.Contains(value);
+        }
+
+        #region FirstOrNew/DefaultTo
         /// <summary>
         /// Returns the first element of a sequence, or a new instance if the sequence contains no elements.
         /// </summary>
@@ -189,6 +206,6 @@ namespace ChilliSource.Core.Extensions
             var enumerable = source?.Where(predicate);
             return enumerable.FirstOrDefaultTo(defaultTo);
         }
-        #endregion
+#endregion
     }
 }
