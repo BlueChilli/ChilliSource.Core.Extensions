@@ -9,6 +9,7 @@ See the LICENSE file in the project root for more information.
 #endregion
 
 using System;
+using System.Globalization;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -742,6 +743,137 @@ namespace ChilliSource.Core.Extensions
             return s.Equals(other, StringComparison.OrdinalIgnoreCase);
         }
 
+
+        #region Names, words and emails
+
+        /// <summary>
+        /// Returns the first name(s) from a full name: the part after the comma for "Last, First", otherwise every word but the last.
+        /// </summary>
+        /// <param name="fullName">Full name, either "First Middle Last" or "Last, First Middle".</param>
+        /// <param name="dropMiddleNames">True to return only the first word of the first names.</param>
+        /// <returns>The first name(s), or null when there are none.</returns>
+        public static string GetFirstName(this string fullName, bool dropMiddleNames = false)
+        {
+            if (String.IsNullOrEmpty(fullName)) return null;
+            string result;
+            if (fullName.Contains(',')) result = fullName.Split(',')[1];
+            else result = fullName.Split(' ').SkipLast(1).ToDelimitedString(" ");
+            result = String.IsNullOrWhiteSpace(result) ? null : result.Trim();
+            return dropMiddleNames && result != null ? result.Split(' ')[0] : result;
+        }
+
+        /// <summary>
+        /// Returns the last name from a full name: the part before the comma for "Last, First", otherwise the last word.
+        /// </summary>
+        /// <param name="fullName">Full name, either "First Middle Last" or "Last, First Middle".</param>
+        /// <returns>The last name, or null when there is none.</returns>
+        public static string GetLastName(this string fullName)
+        {
+            if (String.IsNullOrEmpty(fullName)) return null;
+            string result;
+            if (fullName.Contains(',')) result = fullName.Split(',')[0];
+            else result = fullName.Split(' ').Last();
+            return String.IsNullOrWhiteSpace(result) ? null : result.Trim();
+        }
+
+        /// <summary>
+        /// True when <paramref name="s"/> contains any of <paramref name="words"/> as a whole word (case insensitive). Words are matched literally.
+        /// </summary>
+        public static bool ContainsWords(this string s, params string[] words)
+        {
+            var pattern = WordsPattern(words);
+            if (String.IsNullOrEmpty(s) || pattern == null) return false;
+            return Regex.IsMatch(s, $@"(?<!\w)({pattern})(?!\w)", RegexOptions.IgnoreCase);
+        }
+
+        /// <summary>
+        /// True when <paramref name="s"/> ends with any of <paramref name="words"/> as a whole word (case insensitive). Words are matched literally.
+        /// </summary>
+        public static bool EndsWithWords(this string s, params string[] words)
+        {
+            var pattern = WordsPattern(words);
+            if (String.IsNullOrEmpty(s) || pattern == null) return false;
+            return Regex.IsMatch(s, $@"(?<!\w)({pattern})$", RegexOptions.IgnoreCase);
+        }
+
+        /// <summary>
+        /// Escaped alternation of the words. Matched with (?&lt;!\w) and (?!\w) rather than \b, so a word that starts
+        /// or ends with punctuation (e.g. "Ltd." or "C++") still matches.
+        /// </summary>
+        private static string WordsPattern(string[] words)
+        {
+            var escaped = words?.Where(w => !String.IsNullOrEmpty(w)).Select(Regex.Escape).ToList();
+            return escaped == null || escaped.Count == 0 ? null : String.Join("|", escaped);
+        }
+
+        /// <summary>
+        /// Returns the lower case domain of an email address (everything after the first @), or null for a null or empty value.
+        /// Unlike a plain split, a value without an @ is returned whole, lower cased.
+        /// </summary>
+        public static string EmailDomain(this string email) => String.IsNullOrEmpty(email) ? null : email.Substring(email.IndexOf('@') + 1).ToLowerInvariant();
+
+        /// <summary>
+        /// Appends <paramref name="additionalEmails"/> to <paramref name="email"/> as a ; separated recipient list, skipping empty values.
+        /// </summary>
+        /// <returns>The combined list, or null when every value is empty.</returns>
+        public static string AdditionalRecipient(string email, params string[] additionalEmails)
+        {
+            if (additionalEmails == null) return email;
+            foreach (var additionalEmail in additionalEmails)
+            {
+                if (String.IsNullOrEmpty(additionalEmail)) continue;
+                if (String.IsNullOrEmpty(email)) email = additionalEmail;
+                else email = String.Join(";", email, additionalEmail);
+            }
+            return email;
+        }
+
+        #endregion
+
+        #region Parsing
+
+        private static readonly Regex GuidRegex = new Regex("[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", RegexOptions.Compiled);
+
+        /// <summary>
+        /// Returns the first lower case GUID (RFC 4122 variant, versions 1 to 5) found in <paramref name="text"/>, or null when there is none or the text is null.
+        /// </summary>
+        public static Guid? ExtractGuid(this string text)
+        {
+            if (String.IsNullOrEmpty(text)) return null;
+            var guidString = GuidRegex.Match(text).Value;
+            return String.IsNullOrEmpty(guidString) ? null : Guid.Parse(guidString);
+        }
+
+        /// <summary>
+        /// Tries to parse a currency-formatted string (e.g. "$ 89.17", "(1,234.50)" or "AUD -12").
+        /// Every character other than digits, separators, signs and parentheses is dropped before parsing.
+        /// </summary>
+        /// <param name="text">Input text to parse.</param>
+        /// <param name="value">Parsed decimal value if successful; otherwise 0.</param>
+        /// <param name="culture">Culture whose decimal and group separators to use. Defaults to <see cref="CultureInfo.InvariantCulture"/>.</param>
+        /// <returns>True if parsing succeeds; otherwise false.</returns>
+        public static bool TryParseCurrency(this string text, out decimal value, CultureInfo culture = null)
+        {
+            value = 0m;
+            if (String.IsNullOrWhiteSpace(text)) return false;
+
+            culture ??= CultureInfo.InvariantCulture;
+
+            var styles = NumberStyles.AllowLeadingWhite
+                        | NumberStyles.AllowTrailingWhite
+                        | NumberStyles.AllowLeadingSign
+                        | NumberStyles.AllowTrailingSign
+                        | NumberStyles.AllowParentheses
+                        | NumberStyles.AllowDecimalPoint
+                        | NumberStyles.AllowThousands
+                        | NumberStyles.AllowCurrencySymbol;
+
+            var cleaned = new string(text.Trim().Where(c => Char.IsDigit(c) || c is ',' or '.' or '-' or '(' or ')').ToArray());
+
+            return Decimal.TryParse(cleaned, styles, culture, out value);
+        }
+
+        #endregion
         #endregion   
     }
 }

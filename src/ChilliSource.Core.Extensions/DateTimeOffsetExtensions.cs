@@ -36,5 +36,15 @@ namespace ChilliSource.Core.Extensions
             }
             return newDate;
         }
+
+        /// <summary>
+        /// Returns the same calendar date and offset at <paramref name="hour"/>:00:00.
+        /// </summary>
+        /// <param name="date">The specified date.</param>
+        /// <param name="hour">Hour of the day, 0 to 23.</param>
+        public static DateTimeOffset SetTime(this DateTimeOffset date, int hour)
+        {
+            return new DateTimeOffset(new DateTime(date.Year, date.Month, date.Day, hour, 0, 0), date.Offset);
+        }
     }
 }

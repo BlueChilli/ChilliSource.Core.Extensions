@@ -35,5 +35,20 @@ namespace ChilliSource.Core.Extensions
 		{
 			return !value;
 		}
+
+		/// <summary>
+		/// Returns "Yes" for true and "No" for false.
+		/// </summary>
+		public static string AsYesOrNo(this bool value) => value ? "Yes" : "No";
+
+		/// <summary>
+		/// Returns the JavaScript literal "true" or "false".
+		/// </summary>
+		public static string AsJS(this bool value) => value ? "true" : "false";
+
+		/// <summary>
+		/// Returns "TRUE", "FALSE", or null when <paramref name="value"/> is null.
+		/// </summary>
+		public static string AsTrueFalse(this bool? value) => value == null ? null : value.Value ? "TRUE" : "FALSE";
 	}
 }

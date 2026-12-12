@@ -246,6 +246,14 @@ namespace ChilliSource.Core.Extensions
 		{
 			return new TimeSpan(date.Ticks - 621355968000000000);
 		}
+
+        /// <summary>
+        /// Formats the date as day, full month name and year, e.g. "05 March 2024", using the current culture's month names.
+        /// </summary>
+        public static string ToFormattedDate(this DateTime date)
+        {
+            return date.ToString("dd MMMM yyyy");
+        }
         #endregion
     }
 }
